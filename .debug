@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ExtensionList>
+  <Extension Id="com.quickfx.console">
+    <HostList>
+      <Host Name="PPRO" Port="8097" />
+    </HostList>
+  </Extension>
+  <Extension Id="com.quickfx.console.bg">
+    <HostList>
+      <Host Name="PPRO" Port="8098" />
+    </HostList>
+  </Extension>
+  <Extension Id="com.quickfx.console.settings">
+    <HostList>
+      <Host Name="PPRO" Port="8099" />
+    </HostList>
+  </Extension>
+</ExtensionList>

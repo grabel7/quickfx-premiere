@@ -1,0 +1,217 @@
+:root {
+  --bg-bar: #161616;
+  --bg-panel: #1d1d1d;
+  --bg-header: #252525;
+  --bg-selected: #3f3f46;
+  --bg-hover: #2a2a2e;
+  --border: #2f2f2f;
+  --accent: #348ee8;
+  --text: #d4d4d4;
+  --text-active: #ffffff;
+  --text-muted: #767676;
+  --text-placeholder: #4b4b4b;
+  --ok: #34d399;
+  --err: #f87171;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-bar);
+  color: var(--text);
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.console-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-bar);
+}
+
+/* Compact 44px Excalibur-style command bar */
+.bar-wrap {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 8px 0 14px;
+  background: var(--bg-bar);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.12s ease;
+}
+
+.bar-wrap.has-list {
+  border-bottom-color: var(--border);
+}
+
+.bar-input {
+  flex: 1;
+  height: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-active);
+  font-size: 17px;
+  font-weight: 400;
+  min-width: 0;
+}
+
+.bar-input::placeholder {
+  color: var(--text-placeholder);
+  letter-spacing: 0.5px;
+}
+
+.bar-gear {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.12s, color 0.12s, background 0.12s;
+  flex-shrink: 0;
+}
+
+.bar-gear:hover {
+  opacity: 1;
+  color: var(--text-active);
+  background: var(--bg-hover);
+}
+
+/* Suggestions List */
+.suggestions {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--bg-panel);
+}
+
+.suggestions::-webkit-scrollbar {
+  width: 6px;
+  background: var(--bg-panel);
+}
+
+.suggestions::-webkit-scrollbar-thumb {
+  background: #3a3a3a;
+  border-radius: 3px;
+}
+
+.suggestions::-webkit-scrollbar-thumb:hover {
+  background: #525252;
+}
+
+.group-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 2px 14px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border);
+}
+
+.row-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 31px;
+  padding: 0 10px 0 14px;
+  color: var(--text);
+  font-size: 13.5px;
+  border-bottom: 1px solid #242424;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.row-item:hover {
+  background: var(--bg-hover);
+}
+
+.row-item.selected {
+  background: var(--bg-selected);
+  color: var(--text-active);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.row-title mark {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.row-item.selected .row-title mark {
+  color: #7cc0ff;
+}
+
+.row-fav {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.1s, color 0.1s;
+  flex-shrink: 0;
+}
+
+.row-item:hover .row-fav,
+.row-item.selected .row-fav,
+.row-fav.active {
+  opacity: 1;
+}
+
+.row-fav.active {
+  color: #f5b942;
+}
+
+/* Subtle inline feedback strip (only shown on error or Shift+Enter) */
+.feedback-bar {
+  padding: 4px 14px;
+  font-size: 11px;
+  background: #141414;
+  border-top: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.feedback-bar.ok { color: var(--ok); }
+.feedback-bar.err { color: var(--err); }
+
+.hidden {
+  display: none !important;
+}

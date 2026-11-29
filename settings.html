@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuickFX Settings</title>
+  <link rel="stylesheet" href="css/settings.css" />
+</head>
+<body>
+  <div class="settings-shell">
+    <!-- Top Tabs (Excalibur style) -->
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="general">Geral</button>
+      <button class="tab-btn" data-tab="presets">Presets</button>
+    </nav>
+
+    <!-- Tab: Geral (Atalho de Ativação + Preferências) -->
+    <section id="tab-general" class="tab-panel active">
+      <fieldset class="group-box">
+        <legend>Atalho do Console</legend>
+        <div class="field-row">
+          <label class="field-label" for="hotkeyInput">Abrir / Fechar QuickFX</label>
+          <div class="hotkey-controls">
+            <input
+              id="hotkeyInput"
+              type="text"
+              class="hotkey-box"
+              readonly
+              value="Alt + Space"
+              title="Clique e pressione a combinação de teclas desejada"
+            />
+            <button id="resetHotkeyBtn" class="btn-square" type="button" title="Restaurar padrão">Padrão</button>
+          </div>
+        </div>
+        <p class="hint">
+          Clique no campo acima e pressione a tecla ou combinação desejada (ex: <code>Alt + Space</code>, <code>Ctrl + Space</code>, <code>F1</code>, <code>Alt + E</code>).
+        </p>
+      </fieldset>
+
+      <fieldset class="group-box">
+        <legend>Comportamento</legend>
+        <label class="check-row">
+          <input type="checkbox" id="onlyPremiereChk" checked />
+          <span>Ativar atalho somente quando o Premiere Pro estiver em foco</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="autoCloseChk" checked />
+          <span>Fechar console automaticamente ao aplicar efeito (<code>Enter</code>)</span>
+        </label>
+      </fieldset>
+
+      <fieldset class="group-box">
+        <legend>Biblioteca do Premiere</legend>
+        <div class="action-row">
+          <button id="syncEffectsBtn" class="btn-square" type="button">Sincronizar Efeitos</button>
+          <span id="syncStatus" class="status-msg"></span>
+        </div>
+      </fieldset>
+    </section>
+
+    <!-- Tab: Presets -->
+    <section id="tab-presets" class="tab-panel">
+      <div class="presets-toolbar">
+        <span id="premierePresetsInfo" class="hint">Buscando presets instalados no Premiere...</span>
+        <button id="reloadPremierePresetsBtn" class="btn-square" type="button">Recarregar do Premiere</button>
+      </div>
+
+      <div class="presets-toolbar">
+        <button id="captureBtn" class="btn-square primary-outline" type="button">+ Capturar do Clipe Selecionado</button>
+        <label class="check-row compact">
+          <input type="checkbox" id="includeIntrinsicChk" />
+          <span>Incluir Movimento/Opacidade</span>
+        </label>
+      </div>
+
+      <div id="captureBox" class="capture-box hidden">
+        <div class="capture-row">
+          <input id="presetNameInput" type="text" class="text-input" placeholder="Nome do Preset..." />
+          <button id="saveCaptureBtn" class="btn-square primary-outline" type="button">Salvar</button>
+          <button id="cancelCaptureBtn" class="btn-square" type="button">Cancelar</button>
+        </div>
+        <div id="captureSummary" class="capture-summary"></div>
+      </div>
+
+      <div id="captureError" class="error-msg hidden"></div>
+
+      <div id="presetsList" class="presets-list"></div>
+
+      <div class="presets-io">
+        <button id="exportPresetsBtn" class="btn-square" type="button">Exportar JSON</button>
+        <button id="importPresetsBtn" class="btn-square" type="button">Importar JSON</button>
+        <input id="importPresetsFile" type="file" accept=".json" class="hidden" />
+      </div>
+    </section>
+
+    <!-- Footer Buttons (Excalibur Adobe-native style) -->
+    <footer class="footer-bar">
+      <span id="footerNote" class="footer-note"></span>
+      <div class="footer-actions">
+        <button id="cancelBtn" class="btn-pill" type="button">Cancelar</button>
+        <button id="okBtn" class="btn-pill btn-ok" type="button">OK</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="js/libs/CSInterface.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/prfpset-loader.js"></script>
+  <script src="js/settings.js"></script>
+</body>
+</html>
