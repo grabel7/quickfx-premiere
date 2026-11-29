@@ -1,6 +1,6 @@
-# QuickFX — Console Compacto para Adobe Premiere Pro (Estilo Excalibur)
+# QuickFX — Console Compacto para Adobe Premiere Pro (Baseado no FX Console do Video Copilot)
 
-Um console ultra-compacto (`380 × 44px`) e clean para o **Adobe Premiere Pro**, modelado diretamente na arquitetura do **Excalibur** (Knights of the Editing Table):
+Um console ultra-compacto (`380 × 44px`) e clean para o **Adobe Premiere Pro**:
 - **Barra minimalista que expande sob demanda:** ao abrir, aparece apenas a barra limpa de busca; conforme você digita (ou aperta `↓`), a lista de sugestões desliza para baixo e a janela se ajusta automaticamente.
 - **Atalho configurável dentro do próprio plugin:** um serviço em segundo plano escuta a tecla escolhida por você na aba **Geral** de **QuickFX Settings** (padrão: `Alt + Space`) — sem precisar configurar nada nos menus do Premiere.
 

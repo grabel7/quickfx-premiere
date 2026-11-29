@@ -16,6 +16,7 @@
   var els = {
     tabBtns: document.querySelectorAll(".tab-btn"),
     tabPanels: document.querySelectorAll(".tab-panel"),
+    pluginVersion: document.getElementById("pluginVersion"),
     hotkeyInput: document.getElementById("hotkeyInput"),
     resetHotkeyBtn: document.getElementById("resetHotkeyBtn"),
     onlyPremiereChk: document.getElementById("onlyPremiereChk"),
@@ -72,7 +73,26 @@
     }
   }
 
+  function getPluginVersion() {
+    var fallback = (QuickFXConfig && QuickFXConfig.PLUGIN_VERSION) || "2.0.1";
+    if (!isInCEP) return fallback;
+    try {
+      var req = (window.cep_node && window.cep_node.require) ? window.cep_node.require : require;
+      var fs = req("fs");
+      var path = req("path");
+      var extPath = csInterface.getSystemPath(SystemPath.EXTENSION);
+      var manifestPath = path.join(extPath, "CSXS", "manifest.xml");
+      var xml = fs.readFileSync(manifestPath, "utf8");
+      var m = xml.match(/ExtensionBundleVersion="([^"]+)"/);
+      if (m && m[1]) return m[1];
+    } catch (e) {}
+    return fallback;
+  }
+
   function hydrateUI() {
+    if (els.pluginVersion) {
+      els.pluginVersion.textContent = "v" + getPluginVersion();
+    }
     els.hotkeyInput.value = config.hotkey.label;
     els.onlyPremiereChk.checked = config.onlyPremiere;
     els.autoCloseChk.checked = config.autoClose;
@@ -122,15 +142,25 @@
   // Hotkey Recorder
   function startRecording() {
     recording = true;
+    dispatchCEP("com.quickfx.recording.start");
     els.hotkeyInput.classList.add("recording");
     els.hotkeyInput.value = "Pressione o atalho...";
   }
 
   function stopRecording() {
+    if (recording) {
+      dispatchCEP("com.quickfx.recording.stop");
+    }
     recording = false;
     els.hotkeyInput.classList.remove("recording");
     els.hotkeyInput.value = config.hotkey.label;
   }
+
+  window.addEventListener("beforeunload", function () {
+    if (recording) {
+      dispatchCEP("com.quickfx.recording.stop");
+    }
+  });
 
   els.hotkeyInput.addEventListener("click", startRecording);
   els.hotkeyInput.addEventListener("blur", stopRecording);

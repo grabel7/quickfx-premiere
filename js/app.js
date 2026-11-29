@@ -374,7 +374,6 @@
 
     if (item.type === "system") {
       openSettings();
-      if (isInCEP) closeConsole();
       return;
     }
 
@@ -516,7 +515,31 @@
     }
   });
 
+  function focusSearchInput() {
+    try { window.focus(); } catch (e) {}
+    if (els.searchInput) {
+      els.searchInput.focus();
+    }
+  }
+
   // CEP Events from Background / Settings
+  csInterface.addEventListener("com.quickfx.ping", function (ev) {
+    var reqId = "";
+    try {
+      var payload = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+      reqId = (payload && payload.reqId) || "";
+    } catch (e) {}
+
+    var focused = document.hasFocus();
+    if (isInCEP) {
+      var reply = new CSEvent("com.quickfx.pong", "APPLICATION");
+      reply.data = JSON.stringify({ reqId: reqId, focused: focused });
+      csInterface.dispatchEvent(reply);
+    }
+
+    closeConsole();
+  });
+
   csInterface.addEventListener("com.quickfx.close", function () {
     closeConsole();
   });
@@ -534,12 +557,19 @@
   });
 
   window.addEventListener("focus", function () {
-    els.searchInput.focus();
+    notifyBg("com.quickfx.console.focus");
+    if (els.searchInput) els.searchInput.focus();
+  });
+
+  window.addEventListener("blur", function () {
+    notifyBg("com.quickfx.console.blur");
   });
 
   // Init
   loadUserMeta();
   notifyBg("com.quickfx.console.opened");
   syncEffects(false);
-  els.searchInput.focus();
+  focusSearchInput();
+  setTimeout(focusSearchInput, 40);
+  setTimeout(focusSearchInput, 120);
 })();
