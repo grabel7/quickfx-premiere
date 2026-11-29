@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest Version="7.0"
                    ExtensionBundleId="com.quickfx.console"
-                   ExtensionBundleVersion="2.0.0"
+                   ExtensionBundleVersion="2.0.2"
                    ExtensionBundleName="QuickFX"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.quickfx.console" Version="2.0.0" />
-    <Extension Id="com.quickfx.console.bg" Version="2.0.0" />
-    <Extension Id="com.quickfx.console.settings" Version="2.0.0" />
+    <Extension Id="com.quickfx.console" Version="2.0.2" />
+    <Extension Id="com.quickfx.console.bg" Version="2.0.2" />
+    <Extension Id="com.quickfx.console.settings" Version="2.0.2" />
   </ExtensionList>
 
   <ExecutionEnvironment>
@@ -37,7 +37,7 @@
           </CEFCommandLine>
         </Resources>
         <Lifecycle>
-          <AutoVisible>false</AutoVisible>
+          <AutoVisible>true</AutoVisible>
         </Lifecycle>
         <UI>
           <Type>Modeless</Type>

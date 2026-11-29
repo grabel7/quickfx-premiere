@@ -5,6 +5,7 @@
 (function (global) {
   "use strict";
 
+  var PLUGIN_VERSION = "2.0.2";
   var STORAGE_CONFIG = "quickfx_v2_config";
   var STORAGE_PRESETS = "quickfx_custom_presets_v1";
   var STORAGE_FAVS = "quickfx_favorites_v1";
@@ -210,6 +211,7 @@
   }
 
   global.QuickFXConfig = {
+    PLUGIN_VERSION: PLUGIN_VERSION,
     DEFAULT_CONFIG: DEFAULT_CONFIG,
     DEFAULT_PRESETS: DEFAULT_PRESETS,
     STORAGE_FAVS: STORAGE_FAVS,
