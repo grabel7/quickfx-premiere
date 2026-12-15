@@ -14,10 +14,10 @@ set "SRC=%~dp0"
 set "DEST=%APPDATA%\Adobe\CEP\extensions\QuickFXConsole"
 
 echo [1/2] Habilitando extensoes CEP no Registro do Windows...
-for %%V in (9 10 11 12 13 14) do (
+for %%V in (9 10 11 12 13 14 15 16) do (
     reg add "HKCU\Software\Adobe\CSXS.%%V" /v PlayerDebugMode /t REG_SZ /d 1 /f >nul 2>&1
 )
-echo       OK - PlayerDebugMode ativado (CSXS 9 a 14).
+echo       OK - PlayerDebugMode ativado (CSXS 9 a 16).
 
 echo [2/2] Copiando arquivos do plugin para o Premiere Pro...
 if exist "%DEST%" (
@@ -51,8 +51,10 @@ echo  ========================================================
 echo.
 echo   Como usar:
 echo   1. Reinicie o Adobe Premiere Pro (se estiver aberto).
-echo   2. Pressione Alt + Espaco dentro do Premiere para abrir/fechar.
-echo   3. Para trocar o atalho: clique na engrenagem no console
+echo   2. O servico do QuickFX inicia automaticamente em segundo plano ao abrir/focar o Premiere
+echo      (nao precisa ir em Janela ^> Extensoes).
+echo   3. Pressione seu atalho (padrao: Alt + Espaco) dentro do Premiere para abrir/fechar.
+echo   4. Para trocar o atalho: clique na engrenagem no console
 echo      ou acesse Janela ^> Extensoes ^> QuickFX Settings.
 echo.
 pause

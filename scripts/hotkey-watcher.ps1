@@ -1,5 +1,8 @@
 param(
     [int]$KeyCode = 32,
+    [int]$ScanCode = 0,
+    [int]$Extended = 0,
+    [int]$KeyCharCode = 0,
     [int]$Alt = 1,
     [int]$Ctrl = 0,
     [int]$Shift = 0,
@@ -60,6 +63,15 @@ public class QuickFXHotkeyWatcher {
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern short VkKeyScanEx(char ch, IntPtr dwhkl);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKeyEx(uint uCode, uint uMapType, IntPtr dwhkl);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
@@ -141,19 +153,25 @@ public class QuickFXHotkeyWatcher {
     private const int WM_SYSKEYUP = 0x0105;
     private const uint WM_QUIT = 0x0012;
 
+    private const uint LLKHF_EXTENDED = 0x01;
     private const uint LLKHF_ALTDOWN = 0x20;
     private const uint GA_ROOT = 2;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint MAPVK_VSC_TO_VK_EX = 3;
+    private const uint MAPVK_VK_TO_VSC_EX = 4;
 
     private const int VK_SHIFT = 0x10;
     private const int VK_CONTROL = 0x11;
     private const int VK_MENU = 0x12;
+    private const int VK_LWIN = 0x5B;
+    private const int VK_RWIN = 0x5C;
     private const int VK_LSHIFT = 0xA0;
     private const int VK_RSHIFT = 0xA1;
     private const int VK_LCONTROL = 0xA2;
     private const int VK_RCONTROL = 0xA3;
     private const int VK_LMENU = 0xA4;
     private const int VK_RMENU = 0xA5;
+    private const int VK_PROCESSKEY = 0xE5; // 229
 
     // Unassigned virtual key used to suppress Windows Alt menu-bar activation
     private const ushort VK_MENU_MASK = 0xE8;
@@ -163,11 +181,21 @@ public class QuickFXHotkeyWatcher {
 
     private static IntPtr _hookId = IntPtr.Zero;
     private static LowLevelKeyboardProc _proc;
-    private static int _targetVk;
-    private static bool _reqAlt;
-    private static bool _reqCtrl;
-    private static bool _reqShift;
-    private static bool _onlyPremiere;
+    private static uint _hookThreadId = 0;
+
+    private static volatile int _targetVk = 0;
+    private static volatile int _targetScanCode = 0;
+    private static volatile bool _targetExtended = false;
+    private static volatile int _resolvedCharVk = 0;
+    private static volatile int _resolvedCharScan = 0;
+    private static volatile bool _resolvedCharExt = false;
+    private static volatile bool _reqAlt = false;
+    private static volatile bool _reqCtrl = false;
+    private static volatile bool _reqShift = false;
+    private static volatile bool _onlyPremiere = true;
+    private static volatile bool _paused = false;
+    private static volatile int _pausedSinceTick = 0;
+
     private static bool _hotkeyActive = false;
     private static bool _suppressNextKeyUp = false;
 
@@ -175,8 +203,87 @@ public class QuickFXHotkeyWatcher {
     private static int _cachedPidTick = 0;
     private static string _cachedProcName = "";
 
+    private static readonly object _stdoutLock = new object();
     private static readonly AutoResetEvent _triggerEvent = new AutoResetEvent(false);
     private static volatile bool _running = true;
+
+    private static void WriteLineSafe(string line) {
+        lock (_stdoutLock) {
+            try {
+                Console.WriteLine(line);
+                Console.Out.Flush();
+            } catch {}
+        }
+    }
+
+    private static IntPtr GetActiveKeyboardLayout() {
+        try {
+            IntPtr fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero) {
+                uint pid;
+                uint tid = GetWindowThreadProcessId(fg, out pid);
+                if (tid != 0) {
+                    IntPtr hkl = GetKeyboardLayout(tid);
+                    if (hkl != IntPtr.Zero) return hkl;
+                }
+            }
+        } catch {}
+        return GetKeyboardLayout(0);
+    }
+
+    private static void ApplyConfig(int vk, int scanCode, bool extended, int keyCharCode, bool reqAlt, bool reqCtrl, bool reqShift, bool onlyPremiere) {
+        int resolvedVk = vk;
+        int charVk = 0;
+        int charScan = 0;
+        bool charExt = false;
+
+        IntPtr hkl = GetActiveKeyboardLayout();
+
+        // If we have a hardware scanCode, resolve its exact layout VK for polling/fallback
+        if (scanCode > 0) {
+            uint vsc = extended ? (uint)(0xE000 | (scanCode & 0xFF)) : (uint)(scanCode & 0xFF);
+            uint mappedVk = MapVirtualKeyEx(vsc, MAPVK_VSC_TO_VK_EX, hkl);
+            if (mappedVk != 0) {
+                resolvedVk = (int)mappedVk;
+            }
+        } else if (keyCharCode > 0 && keyCharCode <= 0xFFFF) {
+            // Legacy config without scanCode (e.g. "'" saved under v2.0.x):
+            // resolve the exact key on the active Windows keyboard layout (ABNT2, US, etc.).
+            short vkScan = VkKeyScanEx((char)keyCharCode, hkl);
+            if (vkScan != -1) {
+                charVk = vkScan & 0xFF;
+                uint mappedScan = MapVirtualKeyEx((uint)charVk, MAPVK_VK_TO_VSC_EX, hkl);
+                if (mappedScan != 0) {
+                    charScan = (int)(mappedScan & 0xFF);
+                    uint prefix = mappedScan & 0xFF00;
+                    charExt = (prefix == 0xE000 || prefix == 0xE100);
+                }
+                if (resolvedVk <= 0 || resolvedVk == VK_PROCESSKEY) {
+                    resolvedVk = charVk;
+                }
+            }
+        }
+
+        _targetVk = resolvedVk;
+        _targetScanCode = scanCode;
+        _targetExtended = extended;
+        _resolvedCharVk = charVk;
+        _resolvedCharScan = charScan;
+        _resolvedCharExt = charExt;
+        _reqAlt = reqAlt;
+        _reqCtrl = reqCtrl;
+        _reqShift = reqShift;
+        _onlyPremiere = onlyPremiere;
+        _hotkeyActive = false;
+        _suppressNextKeyUp = false;
+
+        WriteLineSafe(string.Format(
+            "CONFIGURED vk={0} scan={1} ext={2} charScan={3} charVk={4} alt={5} ctrl={6} shift={7} onlyPremiere={8}",
+            _targetVk, _targetScanCode, _targetExtended ? 1 : 0,
+            _resolvedCharScan, _resolvedCharVk,
+            _reqAlt ? 1 : 0, _reqCtrl ? 1 : 0, _reqShift ? 1 : 0, _onlyPremiere ? 1 : 0
+        ));
+    }
 
     private static bool IsDown(int vk) {
         return (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -295,8 +402,35 @@ public class QuickFXHotkeyWatcher {
         SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
     }
 
+    private static bool IsTargetKey(int vk, int scan, bool isExt) {
+        int targetScan = _targetScanCode;
+        if (targetScan > 0) {
+            if (scan > 0) {
+                return (scan == targetScan) && (isExt == _targetExtended);
+            }
+            // Injected/virtual keystroke without scanCode
+            return (_targetVk > 0 && vk == _targetVk);
+        }
+
+        int charScan = _resolvedCharScan;
+        if (charScan > 0 && scan > 0) {
+            if ((scan == charScan) && (isExt == _resolvedCharExt)) return true;
+            return (_targetVk > 0 && _targetVk != VK_PROCESSKEY && vk == _targetVk);
+        }
+
+        return (_targetVk > 0 && vk == _targetVk);
+    }
+
     private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
         if (nCode >= 0) {
+            if (_paused) {
+                if (unchecked(Environment.TickCount - _pausedSinceTick) > 30000) {
+                    _paused = false;
+                } else {
+                    return CallNextHookEx(_hookId, nCode, wParam, lParam);
+                }
+            }
+
             KBDLLHOOKSTRUCT info = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
 
             // Ignore our own synthetic menu-mask keystrokes
@@ -308,6 +442,8 @@ public class QuickFXHotkeyWatcher {
             bool isKeyDown = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
             bool isKeyUp = (msg == WM_KEYUP || msg == WM_SYSKEYUP);
             int vk = (int)info.vkCode;
+            int scan = (int)(info.scanCode & 0xFF);
+            bool isExt = (info.flags & LLKHF_EXTENDED) != 0;
 
             // Reset active latch if a required modifier is released
             if (isKeyUp && _hotkeyActive) {
@@ -318,13 +454,15 @@ public class QuickFXHotkeyWatcher {
                 }
             }
 
-            if (vk == _targetVk) {
+            if (IsTargetKey(vk, scan, isExt)) {
                 if (isKeyDown) {
                     bool altDown = ((info.flags & LLKHF_ALTDOWN) != 0) || IsDown(VK_LMENU) || IsDown(VK_RMENU);
                     bool ctrlDown = IsDown(VK_LCONTROL) || IsDown(VK_RCONTROL);
                     bool shiftDown = IsDown(VK_LSHIFT) || IsDown(VK_RSHIFT);
+                    bool winDown = IsDown(VK_LWIN) || IsDown(VK_RWIN);
 
-                    bool match = (altDown == _reqAlt) &&
+                    bool match = !winDown &&
+                                 (altDown == _reqAlt) &&
                                  (ctrlDown == _reqCtrl) &&
                                  (shiftDown == _reqShift);
 
@@ -337,7 +475,7 @@ public class QuickFXHotkeyWatcher {
                             }
                             _triggerEvent.Set();
                         }
-                        // Swallow the keystroke (and any auto-repeat) so Windows System Menu / Premiere never sees it
+                        // Swallow the keystroke (and any auto-repeat / dead-key state) so Windows / Premiere never sees it
                         return (IntPtr)1;
                     } else {
                         _hotkeyActive = false;
@@ -356,28 +494,93 @@ public class QuickFXHotkeyWatcher {
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
 
+    private static void StartStdinControlThread() {
+        Thread controlThread = new Thread(delegate () {
+            try {
+                string line;
+                while (_running && (line = Console.In.ReadLine()) != null) {
+                    line = line.Trim();
+                    if (line.Length == 0) continue;
+
+                    if (line == "PAUSE") {
+                        _paused = true;
+                        _pausedSinceTick = Environment.TickCount;
+                        _hotkeyActive = false;
+                        _suppressNextKeyUp = false;
+                    } else if (line == "RESUME") {
+                        _paused = false;
+                        _hotkeyActive = false;
+                        _suppressNextKeyUp = false;
+                    } else if (line == "QUIT") {
+                        _running = false;
+                        if (_hookThreadId != 0) {
+                            PostThreadMessage(_hookThreadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
+                        }
+                        break;
+                    } else if (line.StartsWith("CONFIG ")) {
+                        string[] parts = line.Split(' ');
+                        if (parts.Length >= 9) {
+                            int vk, scan, ext, charCode, alt, ctrl, shift, onlyPremiere;
+                            if (int.TryParse(parts[1], out vk) &&
+                                int.TryParse(parts[2], out scan) &&
+                                int.TryParse(parts[3], out ext) &&
+                                int.TryParse(parts[4], out charCode) &&
+                                int.TryParse(parts[5], out alt) &&
+                                int.TryParse(parts[6], out ctrl) &&
+                                int.TryParse(parts[7], out shift) &&
+                                int.TryParse(parts[8], out onlyPremiere)) {
+                                _paused = false;
+                                ApplyConfig(vk, scan, ext == 1, charCode, alt == 1, ctrl == 1, shift == 1, onlyPremiere == 1);
+                            }
+                        }
+                    }
+                }
+            } catch {}
+
+            // Stdin closed (parent bg.js exited) -> shut down hook cleanly
+            if (_running) {
+                _running = false;
+                if (_hookThreadId != 0) {
+                    PostThreadMessage(_hookThreadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
+                }
+            }
+        });
+        controlThread.IsBackground = true;
+        controlThread.Start();
+    }
+
     private static void RunPollingFallback(int parentPid) {
         bool wasPressed = false;
         int tickCount = 0;
 
-        Console.WriteLine("READY POLL");
-        Console.Out.Flush();
+        WriteLineSafe("READY POLL");
 
-        while (true) {
+        while (_running) {
+            if (_paused) {
+                if (unchecked(Environment.TickCount - _pausedSinceTick) > 30000) {
+                    _paused = false;
+                } else {
+                    wasPressed = false;
+                    Thread.Sleep(16);
+                    continue;
+                }
+            }
+
+            int pollVk = _resolvedCharVk > 0 ? _resolvedCharVk : _targetVk;
             bool altDown = IsDown(VK_MENU);
             bool ctrlDown = IsDown(VK_CONTROL);
             bool shiftDown = IsDown(VK_SHIFT);
-            bool keyDown = IsDown(_targetVk);
+            bool winDown = IsDown(VK_LWIN) || IsDown(VK_RWIN);
+            bool keyDown = pollVk > 0 && IsDown(pollVk);
 
-            bool match = keyDown &&
+            bool match = keyDown && !winDown &&
                          (altDown == _reqAlt) &&
                          (ctrlDown == _reqCtrl) &&
                          (shiftDown == _reqShift);
 
             if (match && !wasPressed) {
                 if (ShouldTriggerForForeground()) {
-                    Console.WriteLine("TRIGGER");
-                    Console.Out.Flush();
+                    WriteLineSafe("TRIGGER");
                 }
             }
             wasPressed = match;
@@ -393,12 +596,8 @@ public class QuickFXHotkeyWatcher {
         }
     }
 
-    public static void Run(int vk, bool reqAlt, bool reqCtrl, bool reqShift, bool onlyPremiere, int parentPid) {
-        _targetVk = vk;
-        _reqAlt = reqAlt;
-        _reqCtrl = reqCtrl;
-        _reqShift = reqShift;
-        _onlyPremiere = onlyPremiere;
+    public static void Run(int vk, int scanCode, bool extended, int keyCharCode, bool reqAlt, bool reqCtrl, bool reqShift, bool onlyPremiere, int parentPid) {
+        ApplyConfig(vk, scanCode, extended, keyCharCode, reqAlt, reqCtrl, reqShift, onlyPremiere);
 
         _proc = new LowLevelKeyboardProc(HookCallback);
 
@@ -419,24 +618,20 @@ public class QuickFXHotkeyWatcher {
             _hookId = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, IntPtr.Zero, 0);
         }
 
+        _hookThreadId = GetCurrentThreadId();
+        StartStdinControlThread();
+
         if (_hookId == IntPtr.Zero) {
             RunPollingFallback(parentPid);
             return;
         }
-
-        uint hookThreadId = GetCurrentThreadId();
 
         // Dedicated stdout emitter thread so the WH_KEYBOARD_LL callback never blocks
         Thread emitterThread = new Thread(delegate () {
             while (_running) {
                 if (_triggerEvent.WaitOne(500)) {
                     if (!_running) break;
-                    try {
-                        Console.WriteLine("TRIGGER");
-                        Console.Out.Flush();
-                    } catch {
-                        break;
-                    }
+                    WriteLineSafe("TRIGGER");
                 }
             }
         });
@@ -450,7 +645,7 @@ public class QuickFXHotkeyWatcher {
                     Thread.Sleep(1000);
                     if (!IsParentAlive(parentPid)) {
                         _running = false;
-                        PostThreadMessage(hookThreadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
+                        PostThreadMessage(_hookThreadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
                         break;
                     }
                 }
@@ -459,8 +654,7 @@ public class QuickFXHotkeyWatcher {
             watchdogThread.Start();
         }
 
-        Console.WriteLine("READY HOOK");
-        Console.Out.Flush();
+        WriteLineSafe("READY HOOK");
 
         try {
             MSG msg;
@@ -482,4 +676,14 @@ public class QuickFXHotkeyWatcher {
 "@
 
 Add-Type -TypeDefinition $code -Language CSharp
-[QuickFXHotkeyWatcher]::Run($KeyCode, ($Alt -eq 1), ($Ctrl -eq 1), ($Shift -eq 1), ($OnlyPremiere -eq 1), $ParentPid)
+[QuickFXHotkeyWatcher]::Run(
+    $KeyCode,
+    $ScanCode,
+    ($Extended -eq 1),
+    $KeyCharCode,
+    ($Alt -eq 1),
+    ($Ctrl -eq 1),
+    ($Shift -eq 1),
+    ($OnlyPremiere -eq 1),
+    $ParentPid
+)
