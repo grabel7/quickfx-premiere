@@ -50,10 +50,27 @@
       .replace(/"/g, "&quot;");
   }
 
-  function dispatchCEP(type) {
+  function dispatchCEP(type, data) {
     if (!isInCEP) return;
     var ev = new CSEvent(type, "APPLICATION");
+    if (typeof data !== "undefined") {
+      ev.data = typeof data === "string" ? data : JSON.stringify(data);
+    }
     csInterface.dispatchEvent(ev);
+  }
+
+  function ensureBackgroundRunning() {
+    if (!isInCEP) return;
+    var alive = false;
+    var onPong = function () { alive = true; };
+    csInterface.addEventListener("com.quickfx.bg.pong", onPong);
+    dispatchCEP("com.quickfx.bg.ping");
+    setTimeout(function () {
+      csInterface.removeEventListener("com.quickfx.bg.pong", onPong);
+      if (!alive) {
+        csInterface.requestOpenExtension("com.quickfx.console.bg", "");
+      }
+    }, 350);
   }
 
   function loadPremierePresets(forceReload) {
@@ -156,11 +173,15 @@
     els.hotkeyInput.value = config.hotkey.label;
   }
 
-  window.addEventListener("beforeunload", function () {
+  function stopRecordingOnExit() {
     if (recording) {
+      recording = false;
       dispatchCEP("com.quickfx.recording.stop");
     }
-  });
+  }
+
+  window.addEventListener("beforeunload", stopRecordingOnExit);
+  window.addEventListener("pagehide", stopRecordingOnExit);
 
   els.hotkeyInput.addEventListener("click", startRecording);
   els.hotkeyInput.addEventListener("blur", stopRecording);
@@ -328,20 +349,29 @@
 
   // Footer OK / Cancel
   els.cancelBtn.addEventListener("click", function () {
+    stopRecordingOnExit();
     if (isInCEP) csInterface.closeExtension();
     else window.close();
   });
 
   els.okBtn.addEventListener("click", function () {
+    stopRecordingOnExit();
     config.onlyPremiere = els.onlyPremiereChk.checked;
     config.autoClose = els.autoCloseChk.checked;
     QuickFXConfig.saveConfig(config);
     QuickFXConfig.savePresets(presets);
-    dispatchCEP("com.quickfx.config.updated");
+    dispatchCEP("com.quickfx.config.updated", config);
     dispatchCEP("com.quickfx.presets.updated");
-    if (isInCEP) csInterface.closeExtension();
-    else els.footerNote.textContent = "Salvo! (" + config.hotkey.label + ")";
+    if (isInCEP) {
+      // Allow CEP IPC events to flush before closing ModalDialog
+      setTimeout(function () {
+        csInterface.closeExtension();
+      }, 100);
+    } else {
+      els.footerNote.textContent = "Salvo! (" + config.hotkey.label + ")";
+    }
   });
 
+  ensureBackgroundRunning();
   hydrateUI();
 })();

@@ -1,9 +1,12 @@
 /**
- * QuickFX Background Daemon (runs invisibly when Premiere Pro launches).
+ * QuickFX Background Daemon (runs invisibly when Premiere Pro launches or activates).
  * Listens for the user's configured activation hotkey and toggles the compact console bar.
  */
 (function () {
   "use strict";
+
+  if (window.__QUICKFX_BG_INITIALIZED__) return;
+  window.__QUICKFX_BG_INITIALIZED__ = true;
 
   var csInterface = new CSInterface();
   if (!csInterface.isInCEP()) return;
@@ -26,10 +29,14 @@
   var stoppingIntentionally = false;
   var restartTimer = null;
   var stdoutBuffer = "";
+  var activeConfigSignature = "";
+  var configPollTimer = null;
+  var lastConfigMtime = 0;
 
   var consoleOpen = false;
   var consoleFocused = false;
   var recordingHotkey = false;
+  var recordingSafetyTimer = null;
   var lastTriggerTs = 0;
 
   var pingSeq = 0;
@@ -49,7 +56,7 @@
   function logDebug(msg) {
     if (!logFilePath || !fs) return;
     try {
-      if (fs.existsSync(logFilePath) && fs.statSync(logFilePath).size > 32768) {
+      if (fs.existsSync(logFilePath) && fs.statSync(logFilePath).size > 65536) {
         fs.writeFileSync(logFilePath, "", "utf8");
       }
       var ts = new Date().toISOString();
@@ -71,6 +78,64 @@
       clearTimeout(openRetryTimer);
       openRetryTimer = null;
     }
+    if (recordingSafetyTimer) {
+      clearTimeout(recordingSafetyTimer);
+      recordingSafetyTimer = null;
+    }
+    if (configPollTimer) {
+      clearInterval(configPollTimer);
+      configPollTimer = null;
+    }
+  }
+
+  function getKeyCharCode(hk) {
+    if (hk && typeof hk.keyChar === "string" && hk.keyChar.length === 1) {
+      return hk.keyChar.charCodeAt(0);
+    }
+    return 0;
+  }
+
+  function getConfigSignature(cfg) {
+    if (!cfg || !cfg.hotkey) return "";
+    var hk = cfg.hotkey;
+    return [
+      hk.vk || 0,
+      hk.scanCode || 0,
+      hk.extended ? 1 : 0,
+      getKeyCharCode(hk),
+      hk.alt ? 1 : 0,
+      hk.ctrl ? 1 : 0,
+      hk.shift ? 1 : 0,
+      cfg.onlyPremiere ? 1 : 0
+    ].join("|");
+  }
+
+  function sendWatcherCommand(cmd) {
+    if (!watcherProc || !watcherProc.stdin || !watcherProc.stdin.writable) {
+      return false;
+    }
+    try {
+      watcherProc.stdin.write(cmd + "\n");
+      return true;
+    } catch (e) {
+      logDebug("stdin write error: " + e);
+      return false;
+    }
+  }
+
+  function buildConfigCommand(cfg) {
+    var hk = cfg.hotkey;
+    return [
+      "CONFIG",
+      hk.vk || 0,
+      hk.scanCode || 0,
+      hk.extended ? 1 : 0,
+      getKeyCharCode(hk),
+      hk.alt ? 1 : 0,
+      hk.ctrl ? 1 : 0,
+      hk.shift ? 1 : 0,
+      cfg.onlyPremiere ? 1 : 0
+    ].join(" ");
   }
 
   function stopWatcher() {
@@ -81,20 +146,64 @@
     }
     stdoutBuffer = "";
     if (watcherProc) {
-      try { watcherProc.kill(); } catch (e) {}
+      try {
+        if (watcherProc.stdin && watcherProc.stdin.writable) {
+          watcherProc.stdin.write("QUIT\n");
+          watcherProc.stdin.end();
+        }
+      } catch (e) {}
+      try { watcherProc.kill(); } catch (e2) {}
       watcherProc = null;
     }
   }
 
-  function startWatcher() {
+  function applyConfigUpdate(explicitCfg) {
+    var cfg = null;
+    if (explicitCfg && explicitCfg.hotkey) {
+      cfg = {
+        hotkey: QuickFXConfig.normalizeHotkey(explicitCfg.hotkey),
+        onlyPremiere: typeof explicitCfg.onlyPremiere === "boolean" ? explicitCfg.onlyPremiere : true,
+        autoClose: typeof explicitCfg.autoClose === "boolean" ? explicitCfg.autoClose : true
+      };
+    } else {
+      cfg = QuickFXConfig.loadConfig();
+    }
+
+    if (!cfg || !cfg.hotkey || (!cfg.hotkey.vk && !cfg.hotkey.scanCode)) return;
+
+    var sig = getConfigSignature(cfg);
+    if (watcherProc && sig === activeConfigSignature) {
+      return;
+    }
+
+    activeConfigSignature = sig;
+    logDebug(
+      "applyConfig hotkey=" + cfg.hotkey.label +
+      " vk=" + cfg.hotkey.vk +
+      " scan=" + cfg.hotkey.scanCode +
+      " ext=" + (cfg.hotkey.extended ? 1 : 0) +
+      " charCode=" + getKeyCharCode(cfg.hotkey)
+    );
+
+    if (watcherProc && sendWatcherCommand(buildConfigCommand(cfg))) {
+      return;
+    }
+
+    startWatcher(cfg);
+  }
+
+  function startWatcher(initialCfg) {
     stopWatcher();
     stoppingIntentionally = false;
 
-    var cfg = QuickFXConfig.loadConfig();
-    if (!cfg || !cfg.hotkey || !cfg.hotkey.vk) return;
+    var cfg = initialCfg || QuickFXConfig.loadConfig();
+    if (!cfg || !cfg.hotkey || (!cfg.hotkey.vk && !cfg.hotkey.scanCode)) return;
+
+    activeConfigSignature = getConfigSignature(cfg);
 
     var extPath = csInterface.getSystemPath(SystemPath.EXTENSION);
     var scriptPath = path.join(extPath, "scripts", "hotkey-watcher.ps1");
+    var hk = cfg.hotkey;
 
     var args = [
       "-NoProfile",
@@ -102,22 +211,33 @@
       "-WindowStyle", "Hidden",
       "-ExecutionPolicy", "Bypass",
       "-File", scriptPath,
-      "-KeyCode", String(cfg.hotkey.vk),
-      "-Alt", cfg.hotkey.alt ? "1" : "0",
-      "-Ctrl", cfg.hotkey.ctrl ? "1" : "0",
-      "-Shift", cfg.hotkey.shift ? "1" : "0",
+      "-KeyCode", String(hk.vk || 0),
+      "-ScanCode", String(hk.scanCode || 0),
+      "-Extended", hk.extended ? "1" : "0",
+      "-KeyCharCode", String(getKeyCharCode(hk)),
+      "-Alt", hk.alt ? "1" : "0",
+      "-Ctrl", hk.ctrl ? "1" : "0",
+      "-Shift", hk.shift ? "1" : "0",
       "-OnlyPremiere", cfg.onlyPremiere ? "1" : "0",
       "-ParentPid", String(process.pid || 0)
     ];
 
-    logDebug("startWatcher v" + (QuickFXConfig.PLUGIN_VERSION || "?") + " hotkey=" + cfg.hotkey.label);
+    logDebug(
+      "startWatcher v" + (QuickFXConfig.PLUGIN_VERSION || "?") +
+      " hotkey=" + hk.label +
+      " vk=" + (hk.vk || 0) +
+      " scan=" + (hk.scanCode || 0) +
+      " ext=" + (hk.extended ? 1 : 0)
+    );
 
     try {
       var proc = cp.spawn("powershell.exe", args, {
         windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"]
+        stdio: ["pipe", "pipe", "pipe"]
       });
       watcherProc = proc;
+
+      proc.stdin.on("error", function () {});
 
       proc.stdout.on("data", function (chunk) {
         if (proc !== watcherProc) return;
@@ -127,11 +247,11 @@
 
         for (var i = 0; i < lines.length; i++) {
           var line = lines[i].trim();
-          if (line.indexOf("READY") === 0) {
+          if (line.indexOf("READY") === 0 || line.indexOf("CONFIGURED") === 0) {
             logDebug("watcher " + line);
           } else if (line === "TRIGGER") {
             var now = Date.now();
-            if (now - lastTriggerTs < 220) {
+            if (now - lastTriggerTs < 200) {
               logDebug("trigger debounced");
               continue;
             }
@@ -143,7 +263,7 @@
 
       proc.stderr.on("data", function (chunk) {
         var errText = String(chunk).trim();
-        if (errText) logDebug("watcher stderr: " + errText.slice(0, 200));
+        if (errText) logDebug("watcher stderr: " + errText.slice(0, 300));
       });
 
       proc.on("exit", function (code) {
@@ -162,7 +282,51 @@
     }
   }
 
-  function openConsoleNow(isRetry) {
+  function startConfigFileWatcher() {
+    var cfgPath = QuickFXConfig.getConfigFilePath ? QuickFXConfig.getConfigFilePath() : null;
+    if (!cfgPath || !fs) return;
+
+    try {
+      if (fs.existsSync(cfgPath)) {
+        lastConfigMtime = fs.statSync(cfgPath).mtimeMs || 0;
+      }
+    } catch (e) {}
+
+    configPollTimer = setInterval(function () {
+      try {
+        if (!fs.existsSync(cfgPath)) return;
+        var mtime = fs.statSync(cfgPath).mtimeMs || 0;
+        if (mtime !== lastConfigMtime) {
+          lastConfigMtime = mtime;
+          setRecordingState(false);
+          applyConfigUpdate();
+        }
+      } catch (e) {}
+    }, 700);
+  }
+
+  function setRecordingState(active) {
+    recordingHotkey = !!active;
+    if (recordingSafetyTimer) {
+      clearTimeout(recordingSafetyTimer);
+      recordingSafetyTimer = null;
+    }
+    if (recordingHotkey) {
+      sendWatcherCommand("PAUSE");
+      // Safety net: never stay paused forever if Settings closes unexpectedly
+      recordingSafetyTimer = setTimeout(function () {
+        recordingSafetyTimer = null;
+        recordingHotkey = false;
+        sendWatcherCommand("RESUME");
+        logDebug("recording safety timeout -> resumed");
+      }, 20000);
+    } else {
+      sendWatcherCommand("RESUME");
+    }
+  }
+
+  function openConsoleNow(attempt) {
+    attempt = attempt || 0;
     if (reopenTimer) {
       clearTimeout(reopenTimer);
       reopenTimer = null;
@@ -172,18 +336,19 @@
       openRetryTimer = null;
     }
 
-    logDebug("requestOpenExtension" + (isRetry ? " (retry)" : ""));
+    logDebug("requestOpenExtension attempt=" + attempt);
     csInterface.requestOpenExtension("com.quickfx.console", "");
 
-    // If Premiere Pro silently ignores the first requestOpenExtension after closeExtension,
-    // automatically retry once if com.quickfx.console.opened does not arrive in 180ms.
-    if (!isRetry) {
+    // If Premiere Pro silently ignores the first requestOpenExtension after closeExtension
+    // or while busy, automatically retry up to twice if com.quickfx.console.opened hasn't arrived.
+    if (attempt < 2) {
+      var delay = attempt === 0 ? 180 : 280;
       openRetryTimer = setTimeout(function () {
         openRetryTimer = null;
         if (!consoleOpen) {
-          openConsoleNow(true);
+          openConsoleNow(attempt + 1);
         }
-      }, 180);
+      }, delay);
     }
   }
 
@@ -202,7 +367,7 @@
     logDebug("handleTrigger consoleOpen=" + consoleOpen + " consoleFocused=" + consoleFocused);
 
     if (!consoleOpen) {
-      openConsoleNow(false);
+      openConsoleNow(0);
       return;
     }
 
@@ -224,9 +389,15 @@
       logDebug("ping timeout -> console dead, opening now");
       consoleOpen = false;
       consoleFocused = false;
-      openConsoleNow(false);
+      openConsoleNow(0);
     }, 90);
   }
+
+  csInterface.addEventListener("com.quickfx.bg.ping", function () {
+    var pong = new CSEvent("com.quickfx.bg.pong", "APPLICATION");
+    pong.data = JSON.stringify({ version: QuickFXConfig.PLUGIN_VERSION || "2.0.3" });
+    csInterface.dispatchEvent(pong);
+  });
 
   csInterface.addEventListener("com.quickfx.pong", function (ev) {
     var data = null;
@@ -246,7 +417,7 @@
     if (!data.focused) {
       // Console was open in the background without focus: reopen fresh & focused
       if (reopenTimer) clearTimeout(reopenTimer);
-      reopenTimer = setTimeout(function () { openConsoleNow(false); }, 80);
+      reopenTimer = setTimeout(function () { openConsoleNow(0); }, 80);
     }
   });
 
@@ -277,17 +448,23 @@
   });
 
   csInterface.addEventListener("com.quickfx.recording.start", function () {
-    recordingHotkey = true;
+    setRecordingState(true);
   });
 
   csInterface.addEventListener("com.quickfx.recording.stop", function () {
-    recordingHotkey = false;
+    setRecordingState(false);
   });
 
-  // Restart hotkey watcher immediately whenever Settings saves a new hotkey
-  csInterface.addEventListener("com.quickfx.config.updated", function () {
-    recordingHotkey = false;
-    startWatcher();
+  // Update hotkey watcher immediately whenever Settings saves a new hotkey
+  csInterface.addEventListener("com.quickfx.config.updated", function (ev) {
+    setRecordingState(false);
+    var parsed = null;
+    try {
+      if (ev && ev.data) {
+        parsed = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+      }
+    } catch (e) {}
+    applyConfigUpdate(parsed);
   });
 
   window.addEventListener("beforeunload", function () {
@@ -296,4 +473,5 @@
   });
 
   startWatcher();
+  startConfigFileWatcher();
 })();

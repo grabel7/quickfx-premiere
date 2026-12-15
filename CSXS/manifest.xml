@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest Version="7.0"
                    ExtensionBundleId="com.quickfx.console"
-                   ExtensionBundleVersion="2.0.2"
+                   ExtensionBundleVersion="2.0.3"
                    ExtensionBundleName="QuickFX"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.quickfx.console" Version="2.0.2" />
-    <Extension Id="com.quickfx.console.bg" Version="2.0.2" />
-    <Extension Id="com.quickfx.console.settings" Version="2.0.2" />
+    <Extension Id="com.quickfx.console" Version="2.0.3" />
+    <Extension Id="com.quickfx.console.bg" Version="2.0.3" />
+    <Extension Id="com.quickfx.console.settings" Version="2.0.3" />
   </ExtensionList>
 
   <ExecutionEnvironment>
@@ -60,12 +60,11 @@
       </DispatchInfo>
     </Extension>
 
-    <!-- 2. Invisible Background Service (Global Hotkey Listener) -->
+    <!-- 2. Invisible Background Service (Global Hotkey Listener — Auto-Starts with Premiere Pro) -->
     <Extension Id="com.quickfx.console.bg">
       <DispatchInfo>
         <Resources>
           <MainPath>./bg.html</MainPath>
-          <ScriptPath>./jsx/hostscript.jsx</ScriptPath>
           <CEFCommandLine>
             <Parameter>--allow-file-access</Parameter>
             <Parameter>--allow-file-access-from-files</Parameter>
@@ -77,14 +76,19 @@
           <AutoVisible>false</AutoVisible>
           <StartOn>
             <Event>com.adobe.csxs.events.ApplicationInitialized</Event>
+            <Event>com.adobe.csxs.events.ApplicationActivate</Event>
+            <Event>applicationActivate</Event>
+            <Event>com.adobe.csxs.events.AppOnline</Event>
+            <Event>com.adobe.csxs.events.WorkspaceChanged</Event>
+            <Event>com.adobe.csxs.events.DocumentAfterActivate</Event>
           </StartOn>
         </Lifecycle>
         <UI>
           <Type>Custom</Type>
           <Geometry>
             <Size>
-              <Height>1</Height>
-              <Width>1</Width>
+              <Height>100</Height>
+              <Width>100</Width>
             </Size>
           </Geometry>
         </UI>

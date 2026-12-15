@@ -565,8 +565,23 @@
     notifyBg("com.quickfx.console.blur");
   });
 
+  function ensureBackgroundRunning() {
+    if (!isInCEP) return;
+    var alive = false;
+    var onPong = function () { alive = true; };
+    csInterface.addEventListener("com.quickfx.bg.pong", onPong);
+    notifyBg("com.quickfx.bg.ping");
+    setTimeout(function () {
+      csInterface.removeEventListener("com.quickfx.bg.pong", onPong);
+      if (!alive) {
+        csInterface.requestOpenExtension("com.quickfx.console.bg", "");
+      }
+    }, 350);
+  }
+
   // Init
   loadUserMeta();
+  ensureBackgroundRunning();
   notifyBg("com.quickfx.console.opened");
   syncEffects(false);
   focusSearchInput();
