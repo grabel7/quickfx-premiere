@@ -106,7 +106,8 @@
       hk.alt ? 1 : 0,
       hk.ctrl ? 1 : 0,
       hk.shift ? 1 : 0,
-      cfg.onlyPremiere ? 1 : 0
+      cfg.onlyPremiere ? 1 : 0,
+      cfg.ignoreWhileTyping !== false ? 1 : 0
     ].join("|");
   }
 
@@ -134,7 +135,8 @@
       hk.alt ? 1 : 0,
       hk.ctrl ? 1 : 0,
       hk.shift ? 1 : 0,
-      cfg.onlyPremiere ? 1 : 0
+      cfg.onlyPremiere ? 1 : 0,
+      cfg.ignoreWhileTyping !== false ? 1 : 0
     ].join(" ");
   }
 
@@ -163,7 +165,8 @@
       cfg = {
         hotkey: QuickFXConfig.normalizeHotkey(explicitCfg.hotkey),
         onlyPremiere: typeof explicitCfg.onlyPremiere === "boolean" ? explicitCfg.onlyPremiere : true,
-        autoClose: typeof explicitCfg.autoClose === "boolean" ? explicitCfg.autoClose : true
+        autoClose: typeof explicitCfg.autoClose === "boolean" ? explicitCfg.autoClose : true,
+        ignoreWhileTyping: typeof explicitCfg.ignoreWhileTyping === "boolean" ? explicitCfg.ignoreWhileTyping : true
       };
     } else {
       cfg = QuickFXConfig.loadConfig();
@@ -219,6 +222,7 @@
       "-Ctrl", hk.ctrl ? "1" : "0",
       "-Shift", hk.shift ? "1" : "0",
       "-OnlyPremiere", cfg.onlyPremiere ? "1" : "0",
+      "-IgnoreWhileTyping", cfg.ignoreWhileTyping !== false ? "1" : "0",
       "-ParentPid", String(process.pid || 0)
     ];
 
@@ -395,7 +399,7 @@
 
   csInterface.addEventListener("com.quickfx.bg.ping", function () {
     var pong = new CSEvent("com.quickfx.bg.pong", "APPLICATION");
-    pong.data = JSON.stringify({ version: QuickFXConfig.PLUGIN_VERSION || "2.0.3" });
+    pong.data = JSON.stringify({ version: QuickFXConfig.PLUGIN_VERSION || "2.0.4" });
     csInterface.dispatchEvent(pong);
   });
 

@@ -5,7 +5,7 @@
 (function (global) {
   "use strict";
 
-  var PLUGIN_VERSION = "2.0.3";
+  var PLUGIN_VERSION = "2.0.4";
   var STORAGE_CONFIG = "quickfx_v2_config";
   var STORAGE_PRESETS = "quickfx_custom_presets_v1";
   var STORAGE_FAVS = "quickfx_favorites_v1";
@@ -24,7 +24,8 @@
       shift: false
     },
     onlyPremiere: true,
-    autoClose: true
+    autoClose: true,
+    ignoreWhileTyping: true
   };
 
   // W3C KeyboardEvent.code -> Windows AT Set-1 hardware scanCode, extended flag, and fallback VK.
@@ -316,7 +317,8 @@
     var merged = {
       hotkey: normalizeHotkey(cfg && cfg.hotkey),
       onlyPremiere: cfg && typeof cfg.onlyPremiere === "boolean" ? cfg.onlyPremiere : DEFAULT_CONFIG.onlyPremiere,
-      autoClose: cfg && typeof cfg.autoClose === "boolean" ? cfg.autoClose : DEFAULT_CONFIG.autoClose
+      autoClose: cfg && typeof cfg.autoClose === "boolean" ? cfg.autoClose : DEFAULT_CONFIG.autoClose,
+      ignoreWhileTyping: cfg && typeof cfg.ignoreWhileTyping === "boolean" ? cfg.ignoreWhileTyping : DEFAULT_CONFIG.ignoreWhileTyping
     };
     return merged;
   }
@@ -325,7 +327,8 @@
     var toSave = {
       hotkey: normalizeHotkey(cfg && cfg.hotkey),
       onlyPremiere: cfg && typeof cfg.onlyPremiere === "boolean" ? cfg.onlyPremiere : DEFAULT_CONFIG.onlyPremiere,
-      autoClose: cfg && typeof cfg.autoClose === "boolean" ? cfg.autoClose : DEFAULT_CONFIG.autoClose
+      autoClose: cfg && typeof cfg.autoClose === "boolean" ? cfg.autoClose : DEFAULT_CONFIG.autoClose,
+      ignoreWhileTyping: cfg && typeof cfg.ignoreWhileTyping === "boolean" ? cfg.ignoreWhileTyping : DEFAULT_CONFIG.ignoreWhileTyping
     };
     try {
       localStorage.setItem(STORAGE_CONFIG, JSON.stringify(toSave));

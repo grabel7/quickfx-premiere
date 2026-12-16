@@ -21,6 +21,7 @@
     resetHotkeyBtn: document.getElementById("resetHotkeyBtn"),
     onlyPremiereChk: document.getElementById("onlyPremiereChk"),
     autoCloseChk: document.getElementById("autoCloseChk"),
+    ignoreWhileTypingChk: document.getElementById("ignoreWhileTypingChk"),
     syncEffectsBtn: document.getElementById("syncEffectsBtn"),
     syncStatus: document.getElementById("syncStatus"),
     premierePresetsInfo: document.getElementById("premierePresetsInfo"),
@@ -113,6 +114,7 @@
     els.hotkeyInput.value = config.hotkey.label;
     els.onlyPremiereChk.checked = config.onlyPremiere;
     els.autoCloseChk.checked = config.autoClose;
+    if (els.ignoreWhileTypingChk) els.ignoreWhileTypingChk.checked = config.ignoreWhileTyping !== false;
     loadPremierePresets();
     renderPresets();
   }
@@ -358,6 +360,7 @@
     stopRecordingOnExit();
     config.onlyPremiere = els.onlyPremiereChk.checked;
     config.autoClose = els.autoCloseChk.checked;
+    if (els.ignoreWhileTypingChk) config.ignoreWhileTyping = els.ignoreWhileTypingChk.checked;
     QuickFXConfig.saveConfig(config);
     QuickFXConfig.savePresets(presets);
     dispatchCEP("com.quickfx.config.updated", config);
