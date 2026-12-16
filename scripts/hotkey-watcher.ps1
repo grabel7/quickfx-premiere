@@ -18,7 +18,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Windows.Automation;
 
 public class QuickFXHotkeyWatcher {
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
@@ -216,7 +215,6 @@ public class QuickFXHotkeyWatcher {
     private const uint MAPVK_VSC_TO_VK_EX = 3;
     private const uint MAPVK_VK_TO_VSC_EX = 4;
     private const int CURSOR_SHOWING = 0x00000001;
-    private const int IDC_ARROW = 32512;
     private const int IDC_IBEAM = 32513;
 
     private const int VK_LBUTTON = 0x01;
@@ -250,9 +248,6 @@ public class QuickFXHotkeyWatcher {
     private static volatile int _targetVk = 0;
     private static volatile int _targetScanCode = 0;
     private static volatile bool _targetExtended = false;
-    private static volatile int _resolvedCharVk = 0;
-    private static volatile int _resolvedCharScan = 0;
-    private static volatile bool _resolvedCharExt = false;
     private static volatile bool _reqAlt = false;
     private static volatile bool _reqCtrl = false;
     private static volatile bool _reqShift = false;
@@ -261,15 +256,11 @@ public class QuickFXHotkeyWatcher {
     private static volatile bool _paused = false;
     private static volatile int _pausedSinceTick = 0;
 
-    // 5-layer Premiere Pro typing-context state
-    private static volatile bool _uiaIsTextFocused = false;
-    private static volatile bool _cursorIsIBeam = false;
-    private static volatile bool _clickedInTextArea = false;
-    private static volatile bool _typeToolMode = false;
+    // Fast, zero-COM, auto-expiring typing context state (never gets permanently stuck)
+    private static volatile int _ibClickTick = 0;
     private static volatile int _lastTextKeyTick = 0;
     private static volatile int _lastLetterTick = 0;
     private static volatile int _typingStreak = 0;
-    private static IntPtr _hArrowCursor = IntPtr.Zero;
     private static IntPtr _hIBeamCursor = IntPtr.Zero;
 
     private static bool _hotkeyActive = false;
@@ -309,41 +300,44 @@ public class QuickFXHotkeyWatcher {
 
     private static void ApplyConfig(int vk, int scanCode, bool extended, int keyCharCode, bool reqAlt, bool reqCtrl, bool reqShift, bool onlyPremiere, bool ignoreWhileTyping) {
         int resolvedVk = vk;
-        int charVk = 0;
-        int charScan = 0;
-        bool charExt = false;
+        int resolvedScan = scanCode;
+        bool resolvedExt = extended;
 
         IntPtr hkl = GetActiveKeyboardLayout();
 
-        // If we have a hardware scanCode, resolve its exact layout VK for polling/fallback
-        if (scanCode > 0) {
-            uint vsc = extended ? (uint)(0xE000 | (scanCode & 0xFF)) : (uint)(scanCode & 0xFF);
+        if (resolvedScan > 0) {
+            // Hardware scanCode provided: compute its exact layout VK for polling fallback
+            uint vsc = resolvedExt ? (uint)(0xE000 | (resolvedScan & 0xFF)) : (uint)(resolvedScan & 0xFF);
             uint mappedVk = MapVirtualKeyEx(vsc, MAPVK_VSC_TO_VK_EX, hkl);
             if (mappedVk != 0) {
                 resolvedVk = (int)mappedVk;
             }
+        } else if (resolvedVk > 0 && resolvedVk != VK_PROCESSKEY) {
+            // Legacy config with a valid VK (e.g. vk=192 for "'" on ABNT2):
+            // resolve its exact hardware scanCode directly from VK — NEVER override from a US label!
+            uint mappedScan = MapVirtualKeyEx((uint)resolvedVk, MAPVK_VK_TO_VSC_EX, hkl);
+            if (mappedScan != 0) {
+                resolvedScan = (int)(mappedScan & 0xFF);
+                uint prefix = mappedScan & 0xFF00;
+                resolvedExt = (prefix == 0xE000 || prefix == 0xE100);
+            }
         } else if (keyCharCode > 0 && keyCharCode <= 0xFFFF) {
-            // Legacy config without scanCode (e.g. "'" saved under v2.0.x):
-            // resolve the exact key on the active Windows keyboard layout (ABNT2, US, etc.).
+            // Last resort only when VK was 0 or VK_PROCESSKEY (229)
             short vkScan = VkKeyScanEx((char)keyCharCode, hkl);
             if (vkScan != -1) {
-                charVk = vkScan & 0xFF;
-                uint mappedScan = MapVirtualKeyEx((uint)charVk, MAPVK_VK_TO_VSC_EX, hkl);
+                resolvedVk = vkScan & 0xFF;
+                uint mappedScan = MapVirtualKeyEx((uint)resolvedVk, MAPVK_VK_TO_VSC_EX, hkl);
                 if (mappedScan != 0) {
-                    charScan = (int)(mappedScan & 0xFF);
+                    resolvedScan = (int)(mappedScan & 0xFF);
                     uint prefix = mappedScan & 0xFF00;
-                    charExt = (prefix == 0xE000 || prefix == 0xE100);
+                    resolvedExt = (prefix == 0xE000 || prefix == 0xE100);
                 }
-                resolvedVk = charVk;
             }
         }
 
         _targetVk = resolvedVk;
-        _targetScanCode = scanCode;
-        _targetExtended = extended;
-        _resolvedCharVk = charVk;
-        _resolvedCharScan = charScan;
-        _resolvedCharExt = charExt;
+        _targetScanCode = resolvedScan;
+        _targetExtended = resolvedExt;
         _reqAlt = reqAlt;
         _reqCtrl = reqCtrl;
         _reqShift = reqShift;
@@ -351,18 +345,35 @@ public class QuickFXHotkeyWatcher {
         _ignoreWhileTyping = ignoreWhileTyping;
         _hotkeyActive = false;
         _suppressNextKeyUp = false;
+        ResetTypingState();
 
         WriteLineSafe(string.Format(
-            "CONFIGURED vk={0} scan={1} ext={2} charScan={3} charVk={4} alt={5} ctrl={6} shift={7} onlyPremiere={8} ignoreTyping={9}",
+            "CONFIGURED vk={0} scan={1} ext={2} alt={3} ctrl={4} shift={5} onlyPremiere={6} ignoreTyping={7}",
             _targetVk, _targetScanCode, _targetExtended ? 1 : 0,
-            _resolvedCharScan, _resolvedCharVk,
             _reqAlt ? 1 : 0, _reqCtrl ? 1 : 0, _reqShift ? 1 : 0,
             _onlyPremiere ? 1 : 0, _ignoreWhileTyping ? 1 : 0
         ));
     }
 
+    private static void ResetTypingState() {
+        _ibClickTick = 0;
+        _lastTextKeyTick = 0;
+        _lastLetterTick = 0;
+        _typingStreak = 0;
+    }
+
     private static bool IsDown(int vk) {
         return (GetAsyncKeyState(vk) & 0x8000) != 0;
+    }
+
+    private static bool IsCursorCurrentlyIBeam() {
+        if (_hIBeamCursor == IntPtr.Zero) return false;
+        CURSORINFO ci = new CURSORINFO();
+        ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+        if (GetCursorInfo(ref ci) && ((ci.flags & CURSOR_SHOWING) != 0)) {
+            return ci.hCursor == _hIBeamCursor;
+        }
+        return false;
     }
 
     private static string GetWindowTitle(IntPtr hwnd) {
@@ -443,14 +454,11 @@ public class QuickFXHotkeyWatcher {
     }
 
     private static bool IsHotkeyATypingKey() {
-        // Hotkeys with Ctrl or Alt are explicit commands, not normal typing
         if (_reqCtrl || _reqAlt) return false;
-
-        int vk = _resolvedCharVk > 0 ? _resolvedCharVk : _targetVk;
-        // Function keys F1-F24, navigation, Escape are not typing/punctuation keys
+        int vk = _targetVk;
         if (vk >= 0x70 && vk <= 0x87) return false; // F1-F24
         if (vk == VK_ESCAPE) return false;
-        if (vk >= 0x21 && vk <= 0x2E) return false; // PgUp/PgDn/End/Home/Arrows/Ins/Del
+        if (vk >= 0x21 && vk <= 0x2E) return false; // Nav keys
         if (vk == 0x2C || vk == 0x91 || vk == 0x13) return false; // PrtSc/ScrLk/Pause
         return true;
     }
@@ -467,9 +475,10 @@ public class QuickFXHotkeyWatcher {
 
     private static readonly string[] DIALOG_TITLE_HINTS = new string[] {
         "marker", "marcador", "rename", "renomear", "find", "localizar",
-        "search", "pesquisar", "essential graphics", "graficos essenciais", "gráficos essenciais",
-        "captions", "legendas", "new sequence", "nova sequencia", "nova sequência",
-        "new bin", "nova bandeja", "export", "exportar", "preferences", "preferencias", "preferências",
+        "search", "pesquisar", "captions", "legendas",
+        "new sequence", "nova sequencia", "nova sequência",
+        "new bin", "nova bandeja", "export", "exportar",
+        "preferences", "preferencias", "preferências",
         "keyboard shortcuts", "atalhos", "save as", "salvar como", "open project", "abrir projeto"
     };
 
@@ -478,7 +487,7 @@ public class QuickFXHotkeyWatcher {
     };
 
     private static bool IsPremiereDialogOrEditControl(IntPtr fgHwnd, uint fgThreadId) {
-        // Layer 1: Dialog window class (#32770), Marker/Text dialog title, or owned popup dialog
+        // Layer 1: Standard dialog class, Marker/Rename/Export dialog titles, or owned titled popup dialogs
         string fgClass = GetWindowClassName(fgHwnd);
         if (fgClass == "#32770" || ContainsAnyIgnoreCase(fgClass, EDIT_CLASS_HINTS)) {
             return true;
@@ -500,15 +509,15 @@ public class QuickFXHotkeyWatcher {
             }
 
             // Secondary owned dialog windows in Premiere Pro (e.g. Marker, New Bin, Rename, Sequence Settings)
-            // have an owner window and do NOT carry the main "Adobe Premiere Pro" title.
             IntPtr owner = GetWindow(root, GW_OWNER);
             if (owner != IntPtr.Zero &&
+                rootTitle.Length > 0 &&
                 rootTitle.IndexOf("Adobe Premiere Pro", StringComparison.OrdinalIgnoreCase) < 0) {
                 return true;
             }
         }
 
-        // Layer 2: Win32 Caret or focused native Edit control
+        // Layer 2: Win32 Caret or focused native Edit control (instant, zero COM)
         if (fgThreadId != 0) {
             GUITHREADINFO gti = new GUITHREADINFO();
             gti.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
@@ -531,30 +540,34 @@ public class QuickFXHotkeyWatcher {
     private static bool IsUserTypingInPremiere(IntPtr fgHwnd, uint fgThreadId, string procLower) {
         if (!_ignoreWhileTyping) return false;
         if (!IsHotkeyATypingKey()) return false;
-        // Only suppress inside Premiere Pro itself (not inside QuickFX Console CEP window)
+        // Only apply inside Premiere Pro itself (never suppress inside QuickFX Console CEP window)
         if (procLower.IndexOf("premiere", StringComparison.Ordinal) < 0) return false;
 
-        // Layer 1 & 2: Dialogs (Marker, Rename, etc.), Win32 Caret, native Edit controls
+        // Layer 1 & 2: Marker / modal dialogs, Win32 caret, native Edit controls
         if (IsPremiereDialogOrEditControl(fgHwnd, fgThreadId)) {
             return true;
         }
 
-        // Layer 3: Async Windows UI Automation focused Edit / Text / Value element
-        if (_uiaIsTextFocused) {
-            return true;
-        }
-
-        // Layer 4: Type Tool (T) or user clicked while cursor was I-Beam (Program Monitor text / text inputs)
-        if (_clickedInTextArea || _typeToolMode || _cursorIsIBeam) {
-            return true;
-        }
-
-        // Layer 5: Active typing burst (e.g. writing accented words like "é só", "não", "d'água")
         int now = Environment.TickCount;
-        if (_typingStreak >= 2 && unchecked(now - _lastTextKeyTick) < 1800) {
+
+        // Layer 3: Cursor is currently I-Beam (hovering/typing in Type Tool or text box)
+        // OR user clicked while cursor was I-Beam recently (auto-expires after 4s idle or on any non-IBeam click)
+        if (IsCursorCurrentlyIBeam()) {
             return true;
         }
-        if (_lastLetterTick != 0 && unchecked(now - _lastLetterTick) < 650) {
+        int ibTick = _ibClickTick;
+        if (ibTick != 0) {
+            if (unchecked(now - ibTick) < 4000) {
+                return true;
+            }
+            _ibClickTick = 0;
+        }
+
+        // Layer 4: Active typing burst (auto-expires quickly, never locks out)
+        if (_typingStreak >= 2 && unchecked(now - _lastTextKeyTick) < 1500) {
+            return true;
+        }
+        if (_lastLetterTick != 0 && unchecked(now - _lastLetterTick) < 500) {
             return true;
         }
 
@@ -562,7 +575,6 @@ public class QuickFXHotkeyWatcher {
     }
 
     private static bool IsPureTimelineShortcutVk(int vk) {
-        // Solo timeline/navigation keys that editors press right before opening QuickFX
         return vk == VK_SPACE ||
                vk == 'V' || vk == 'C' || vk == 'M' ||
                vk == 'I' || vk == 'O' ||
@@ -573,7 +585,6 @@ public class QuickFXHotkeyWatcher {
         if (vk >= 'A' && vk <= 'Z') return true;
         if (vk >= '0' && vk <= '9') return true;
         if (vk == VK_BACK) return true;
-        // OEM punctuation / accent / dead keys (ABNT2 ', ´, ~, ç, ;, ,, ., /, -, =, [, ], \)
         if ((vk >= 0xBA && vk <= 0xC2) || (vk >= 0xDB && vk <= 0xE2)) return true;
         return false;
     }
@@ -586,34 +597,22 @@ public class QuickFXHotkeyWatcher {
 
         int now = Environment.TickCount;
 
-        // Escape or Ctrl+Enter exits Premiere Pro Type Tool / text editing / Marker dialog
+        // Escape or Ctrl+Enter exits text editing / Type Tool / Marker dialog immediately
         if (vk == VK_ESCAPE || (ctrlDown && vk == VK_RETURN)) {
-            _clickedInTextArea = false;
-            _typeToolMode = false;
-            _typingStreak = 0;
-            _lastTextKeyTick = 0;
-            _lastLetterTick = 0;
+            ResetTypingState();
             return;
         }
 
         if (ctrlDown || altDown) return;
 
-        // Premiere Pro Type Tool shortcut ('T') when not mid-word
-        if (vk == 'T' && !shiftDown && _typingStreak == 0 && !_clickedInTextArea) {
-            _typeToolMode = true;
-            return;
+        // Refresh active I-Beam typing window while user keeps typing
+        if (_ibClickTick != 0 && (IsTypingKeyVk(vk) || vk == VK_SPACE || vk == VK_RETURN)) {
+            _ibClickTick = now;
         }
 
-        // Switching back to Selection ('V') or Razor ('C') when idle exits Type Tool mode
-        if ((vk == 'V' || vk == 'C') && !shiftDown && _typingStreak == 0 && unchecked(now - _lastTextKeyTick) > 1500) {
-            _typeToolMode = false;
-            _clickedInTextArea = false;
-            return;
-        }
-
-        // Space continues an active typing streak (e.g. "é só"), but solo Space (play/pause) does not start one
+        // Space continues an active typing streak ("é só"), but solo Space (play/pause) never starts one
         if (vk == VK_SPACE) {
-            if (_typingStreak >= 1 && unchecked(now - _lastTextKeyTick) < 1200) {
+            if (_typingStreak >= 1 && unchecked(now - _lastTextKeyTick) < 1000) {
                 _typingStreak++;
                 _lastTextKeyTick = now;
             }
@@ -621,7 +620,7 @@ public class QuickFXHotkeyWatcher {
         }
 
         if (IsTypingKeyVk(vk)) {
-            if (unchecked(now - _lastTextKeyTick) < 1200) {
+            if (unchecked(now - _lastTextKeyTick) < 1000) {
                 _typingStreak++;
             } else {
                 _typingStreak = 1;
@@ -642,7 +641,7 @@ public class QuickFXHotkeyWatcher {
             procLower = GetForegroundProcessLower(out fgHwnd, out fgTid);
             if (fgHwnd == IntPtr.Zero) return !_onlyPremiere;
 
-            // Never intercept hotkeys while the user is inside QuickFX Settings (e.g. recording a new hotkey)
+            // Never intercept hotkeys while the user is inside QuickFX Settings
             if (IsSettingsWindow(fgHwnd)) return false;
 
             if (!_onlyPremiere) return true;
@@ -690,16 +689,8 @@ public class QuickFXHotkeyWatcher {
             if (scan > 0) {
                 return (scan == targetScan) && (isExt == _targetExtended);
             }
-            // Injected/virtual keystroke without scanCode
             return (_targetVk > 0 && vk == _targetVk);
         }
-
-        int charScan = _resolvedCharScan;
-        if (charScan > 0 && scan > 0) {
-            // Strictly match the layout-resolved scanCode so a legacy "'" config never also matches "~" or "´"
-            return (scan == charScan) && (isExt == _resolvedCharExt);
-        }
-
         return (_targetVk > 0 && vk == _targetVk);
     }
 
@@ -727,7 +718,6 @@ public class QuickFXHotkeyWatcher {
             int scan = (int)(info.scanCode & 0xFF);
             bool isExt = (info.flags & LLKHF_EXTENDED) != 0;
 
-            // Reset active latch if a required modifier is released
             if (isKeyUp && _hotkeyActive) {
                 if ((_reqAlt && (vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU)) ||
                     (_reqCtrl && (vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL)) ||
@@ -755,7 +745,6 @@ public class QuickFXHotkeyWatcher {
                     string procLower;
                     if (match && ShouldTriggerForForeground(out fgHwnd, out fgTid, out procLower)) {
                         if (IsUserTypingInPremiere(fgHwnd, fgTid, procLower)) {
-                            // Pass the keystroke straight through so accents/punctuation work normally while typing
                             _hotkeyActive = false;
                             _suppressNextKeyUp = false;
                             ObservePremiereKeyForTypingContext(vk, altDown, ctrlDown, shiftDown);
@@ -770,7 +759,6 @@ public class QuickFXHotkeyWatcher {
                             }
                             _triggerEvent.Set();
                         }
-                        // Swallow the keystroke (and any auto-repeat / dead-key state) so Windows / Premiere never sees it
                         return (IntPtr)1;
                     } else {
                         _hotkeyActive = false;
@@ -778,8 +766,7 @@ public class QuickFXHotkeyWatcher {
                     }
                 }
 
-                // Passively observe non-triggered keystrokes to maintain Premiere typing state
-                if (!winDown) {
+                if (!winDown && _ignoreWhileTyping) {
                     ObservePremiereKeyForTypingContext(vk, altDown, ctrlDown, shiftDown);
                 }
             } else if (isKeyUp && isTarget) {
@@ -794,94 +781,49 @@ public class QuickFXHotkeyWatcher {
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
 
-    private static bool CheckUiaTextElement(AutomationElement el) {
-        if (el == null) return false;
-        try {
-            ControlType ct = el.Current.ControlType;
-            if (ct == ControlType.Edit || ct == ControlType.Document || ct == ControlType.ComboBox) {
-                return true;
-            }
-
-            object textPatternObj;
-            if (el.TryGetCurrentPattern(TextPattern.Pattern, out textPatternObj)) {
-                return true;
-            }
-
-            object valPatternObj;
-            if (el.TryGetCurrentPattern(ValuePattern.Pattern, out valPatternObj)) {
-                ValuePattern vp = valPatternObj as ValuePattern;
-                if (vp != null && !vp.Current.IsReadOnly) {
-                    return true;
-                }
-            }
-        } catch {}
-        return false;
-    }
-
-    private static void StartContextMonitorThread() {
-        _hArrowCursor = LoadCursor(IntPtr.Zero, IDC_ARROW);
+    // Pure Win32 click/cursor monitor — ZERO COM / ZERO messages sent to Premiere Pro
+    private static void StartCursorClickMonitorThread() {
         _hIBeamCursor = LoadCursor(IntPtr.Zero, IDC_IBEAM);
 
         Thread monitorThread = new Thread(delegate () {
             bool prevLButton = false;
-            int uiaTick = 0;
 
             while (_running) {
                 try {
+                    if (!_ignoreWhileTyping) {
+                        prevLButton = false;
+                        Thread.Sleep(250);
+                        continue;
+                    }
+
                     IntPtr fgHwnd;
                     uint fgTid;
                     string procLower = GetForegroundProcessLower(out fgHwnd, out fgTid);
                     bool inPremiere = procLower.IndexOf("premiere", StringComparison.Ordinal) >= 0;
 
                     if (!inPremiere) {
-                        _uiaIsTextFocused = false;
-                        _cursorIsIBeam = false;
-                        _clickedInTextArea = false;
-                        _typeToolMode = false;
+                        ResetTypingState();
                         prevLButton = false;
                         Thread.Sleep(150);
                         continue;
                     }
 
-                    // Cursor & mouse-click tracking (detects clicking into Program Monitor Type Tool or text boxes)
-                    CURSORINFO ci = new CURSORINFO();
-                    ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
-                    bool gotCursor = GetCursorInfo(ref ci) && ((ci.flags & CURSOR_SHOWING) != 0);
-                    bool isIBeam = gotCursor && _hIBeamCursor != IntPtr.Zero && ci.hCursor == _hIBeamCursor;
-                    bool isArrow = gotCursor && _hArrowCursor != IntPtr.Zero && ci.hCursor == _hArrowCursor;
-                    _cursorIsIBeam = isIBeam;
-
                     bool lButtonDown = IsDown(VK_LBUTTON);
                     if (lButtonDown && !prevLButton) {
-                        if (isIBeam) {
-                            _clickedInTextArea = true;
-                        } else if (isArrow) {
-                            // User clicked back on Timeline / clips / UI with standard arrow cursor
-                            _clickedInTextArea = false;
-                            _typeToolMode = false;
-                            _typingStreak = 0;
+                        if (IsCursorCurrentlyIBeam()) {
+                            _ibClickTick = Environment.TickCount;
+                        } else {
+                            // Any click with a non-I-Beam cursor (including Premiere custom tool cursors) exits text mode immediately
+                            ResetTypingState();
                         }
                     }
                     prevLButton = lButtonDown;
-
-                    // Periodic UI Automation focus check (~150ms) off the hook thread
-                    uiaTick++;
-                    if (uiaTick >= 3) {
-                        uiaTick = 0;
-                        try {
-                            AutomationElement focused = AutomationElement.FocusedElement;
-                            _uiaIsTextFocused = CheckUiaTextElement(focused);
-                        } catch {
-                            _uiaIsTextFocused = false;
-                        }
-                    }
                 } catch {}
 
-                Thread.Sleep(50);
+                Thread.Sleep(60);
             }
         });
         monitorThread.IsBackground = true;
-        monitorThread.SetApartmentState(ApartmentState.STA);
         monitorThread.Start();
     }
 
@@ -893,7 +835,6 @@ public class QuickFXHotkeyWatcher {
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
             string pidFile = Path.Combine(dir, "watcher.pid");
 
-            // Signal any previous QuickFXHotkeyWatcher instance to shut down cleanly
             if (File.Exists(pidFile)) {
                 try {
                     string oldText = File.ReadAllText(pidFile).Trim();
@@ -977,7 +918,6 @@ public class QuickFXHotkeyWatcher {
                 }
             } catch {}
 
-            // Stdin closed (parent bg.js exited) -> shut down hook cleanly
             if (_running) {
                 _running = false;
                 if (_hookThreadId != 0) {
@@ -1006,7 +946,7 @@ public class QuickFXHotkeyWatcher {
                 }
             }
 
-            int pollVk = _resolvedCharVk > 0 ? _resolvedCharVk : _targetVk;
+            int pollVk = _targetVk;
             bool altDown = IsDown(VK_MENU);
             bool ctrlDown = IsDown(VK_CONTROL);
             bool shiftDown = IsDown(VK_SHIFT);
@@ -1064,7 +1004,7 @@ public class QuickFXHotkeyWatcher {
 
         _hookThreadId = GetCurrentThreadId();
         StartSingleInstanceGuard();
-        StartContextMonitorThread();
+        StartCursorClickMonitorThread();
         StartStdinControlThread();
 
         if (_hookId == IntPtr.Zero) {
@@ -1072,7 +1012,6 @@ public class QuickFXHotkeyWatcher {
             return;
         }
 
-        // Dedicated stdout emitter thread so the WH_KEYBOARD_LL callback never blocks
         Thread emitterThread = new Thread(delegate () {
             while (_running) {
                 if (_triggerEvent.WaitOne(500)) {
@@ -1084,7 +1023,6 @@ public class QuickFXHotkeyWatcher {
         emitterThread.IsBackground = true;
         emitterThread.Start();
 
-        // Parent process watchdog thread (exits cleanly when Premiere / CEP closes)
         if (parentPid > 0) {
             Thread watchdogThread = new Thread(delegate () {
                 while (_running) {
@@ -1121,7 +1059,7 @@ public class QuickFXHotkeyWatcher {
 }
 "@
 
-Add-Type -TypeDefinition $code -Language CSharp -ReferencedAssemblies UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition $code -Language CSharp
 [QuickFXHotkeyWatcher]::Run(
     $KeyCode,
     $ScanCode,

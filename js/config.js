@@ -5,7 +5,7 @@
 (function (global) {
   "use strict";
 
-  var PLUGIN_VERSION = "2.0.4";
+  var PLUGIN_VERSION = "2.0.5";
   var STORAGE_CONFIG = "quickfx_v2_config";
   var STORAGE_PRESETS = "quickfx_custom_presets_v1";
   var STORAGE_FAVS = "quickfx_favorites_v1";
@@ -274,10 +274,9 @@
     var vk = Number(hk.vk) || (info ? info.vk : 0);
     var keyChar = typeof hk.keyChar === "string" && hk.keyChar.length === 1 ? hk.keyChar : "";
 
-    // Legacy v2.0.x configs only stored { label, vk } without scanCode.
-    // Extract single-character label (e.g. "'" or "`") so the Windows watcher can
-    // resolve the exact key on the active keyboard layout (e.g. ABNT2 vs US).
-    if (!keyChar && !scanCode && typeof hk.label === "string") {
+    // Only fall back to extracting keyChar from a legacy label when VK is missing or VK_PROCESSKEY (229).
+    // Never override a valid saved VK (e.g. vk=192 on ABNT2 whose old v2.0.2 label was wrongly saved as "`").
+    if (!keyChar && !scanCode && (!vk || vk === 229) && typeof hk.label === "string") {
       var parts = hk.label.split("+");
       var last = parts[parts.length - 1].trim();
       if (last.length === 1) {

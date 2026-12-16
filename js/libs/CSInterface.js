@@ -39,6 +39,13 @@
     }
   };
 
+  CSInterface.prototype.getApplicationID = function () {
+    if (this.hostEnvironment && this.hostEnvironment.appId) {
+      return this.hostEnvironment.appId;
+    }
+    return "";
+  };
+
   CSInterface.prototype.getExtensionID = function () {
     if (!this.isInCEP()) return "";
     return window.__adobe_cep__.getExtensionId();
@@ -74,6 +81,12 @@
 
   CSInterface.prototype.dispatchEvent = function (event) {
     if (!this.isInCEP()) return;
+    if (!event.appId) {
+      event.appId = this.getApplicationID();
+    }
+    if (!event.extensionId) {
+      event.extensionId = this.getExtensionID();
+    }
     if (typeof event.data === "object") {
       event.data = JSON.stringify(event.data);
     }

@@ -33,5 +33,5 @@ if (-not (Test-Path (Join-Path $dest "CSXS\manifest.xml"))) {
     throw "Falha ao instalar QuickFX: manifest.xml nao encontrado em $dest"
 }
 
-Write-Host "      OK - QuickFX v2.0.4 instalado em: $dest"
+Write-Host "      OK - QuickFX v2.0.5 instalado em: $dest"
 Write-Host "Reinicie o Adobe Premiere Pro para aplicar."
