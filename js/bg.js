@@ -38,6 +38,7 @@
   var recordingHotkey = false;
   var recordingSafetyTimer = null;
   var lastTriggerTs = 0;
+  var openingUntilTs = 0;
 
   var pingSeq = 0;
   var pendingPingId = null;
@@ -106,7 +107,8 @@
       hk.alt ? 1 : 0,
       hk.ctrl ? 1 : 0,
       hk.shift ? 1 : 0,
-      cfg.onlyPremiere ? 1 : 0
+      cfg.onlyPremiere ? 1 : 0,
+      cfg.ignoreWhileTyping !== false ? 1 : 0
     ].join("|");
   }
 
@@ -134,7 +136,8 @@
       hk.alt ? 1 : 0,
       hk.ctrl ? 1 : 0,
       hk.shift ? 1 : 0,
-      cfg.onlyPremiere ? 1 : 0
+      cfg.onlyPremiere ? 1 : 0,
+      cfg.ignoreWhileTyping !== false ? 1 : 0
     ].join(" ");
   }
 
@@ -163,7 +166,8 @@
       cfg = {
         hotkey: QuickFXConfig.normalizeHotkey(explicitCfg.hotkey),
         onlyPremiere: typeof explicitCfg.onlyPremiere === "boolean" ? explicitCfg.onlyPremiere : true,
-        autoClose: typeof explicitCfg.autoClose === "boolean" ? explicitCfg.autoClose : true
+        autoClose: typeof explicitCfg.autoClose === "boolean" ? explicitCfg.autoClose : true,
+        ignoreWhileTyping: typeof explicitCfg.ignoreWhileTyping === "boolean" ? explicitCfg.ignoreWhileTyping : true
       };
     } else {
       cfg = QuickFXConfig.loadConfig();
@@ -219,6 +223,7 @@
       "-Ctrl", hk.ctrl ? "1" : "0",
       "-Shift", hk.shift ? "1" : "0",
       "-OnlyPremiere", cfg.onlyPremiere ? "1" : "0",
+      "-IgnoreWhileTyping", cfg.ignoreWhileTyping !== false ? "1" : "0",
       "-ParentPid", String(process.pid || 0)
     ];
 
@@ -325,8 +330,7 @@
     }
   }
 
-  function openConsoleNow(attempt) {
-    attempt = attempt || 0;
+  function openConsoleNow(isRetry) {
     if (reopenTimer) {
       clearTimeout(reopenTimer);
       reopenTimer = null;
@@ -336,25 +340,30 @@
       openRetryTimer = null;
     }
 
-    logDebug("requestOpenExtension attempt=" + attempt);
+    openingUntilTs = Date.now() + 450;
+    logDebug("requestOpenExtension" + (isRetry ? " (retry)" : ""));
     csInterface.requestOpenExtension("com.quickfx.console", "");
 
-    // If Premiere Pro silently ignores the first requestOpenExtension after closeExtension
-    // or while busy, automatically retry up to twice if com.quickfx.console.opened hasn't arrived.
-    if (attempt < 2) {
-      var delay = attempt === 0 ? 180 : 280;
+    // Give Premiere Pro / CEF plenty of time to boot the Modeless window;
+    // only retry once after 650ms if com.quickfx.console.opened still hasn't arrived.
+    if (!isRetry) {
       openRetryTimer = setTimeout(function () {
         openRetryTimer = null;
         if (!consoleOpen) {
-          openConsoleNow(attempt + 1);
+          openConsoleNow(true);
         }
-      }, delay);
+      }, 650);
     }
   }
 
   function handleTrigger() {
     if (recordingHotkey) {
       logDebug("trigger ignored (recordingHotkey)");
+      return;
+    }
+
+    if (!consoleOpen && Date.now() < openingUntilTs) {
+      logDebug("trigger ignored (opening in progress)");
       return;
     }
 
@@ -367,7 +376,7 @@
     logDebug("handleTrigger consoleOpen=" + consoleOpen + " consoleFocused=" + consoleFocused);
 
     if (!consoleOpen) {
-      openConsoleNow(0);
+      openConsoleNow(false);
       return;
     }
 
@@ -389,13 +398,13 @@
       logDebug("ping timeout -> console dead, opening now");
       consoleOpen = false;
       consoleFocused = false;
-      openConsoleNow(0);
-    }, 90);
+      openConsoleNow(false);
+    }, 120);
   }
 
   csInterface.addEventListener("com.quickfx.bg.ping", function () {
     var pong = new CSEvent("com.quickfx.bg.pong", "APPLICATION");
-    pong.data = JSON.stringify({ version: QuickFXConfig.PLUGIN_VERSION || "2.0.3" });
+    pong.data = JSON.stringify({ version: QuickFXConfig.PLUGIN_VERSION || "2.0.5" });
     csInterface.dispatchEvent(pong);
   });
 
@@ -417,7 +426,7 @@
     if (!data.focused) {
       // Console was open in the background without focus: reopen fresh & focused
       if (reopenTimer) clearTimeout(reopenTimer);
-      reopenTimer = setTimeout(function () { openConsoleNow(0); }, 80);
+      reopenTimer = setTimeout(function () { openConsoleNow(false); }, 120);
     }
   });
 
@@ -427,12 +436,18 @@
       clearTimeout(openRetryTimer);
       openRetryTimer = null;
     }
+    openingUntilTs = 0;
     consoleOpen = true;
     consoleFocused = true;
     logDebug("console.opened");
   });
 
   csInterface.addEventListener("com.quickfx.console.closed", function () {
+    if (openRetryTimer) {
+      clearTimeout(openRetryTimer);
+      openRetryTimer = null;
+    }
+    openingUntilTs = 0;
     consoleOpen = false;
     consoleFocused = false;
     logDebug("console.closed");

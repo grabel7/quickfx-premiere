@@ -5,7 +5,7 @@
 (function (global) {
   "use strict";
 
-  var PLUGIN_VERSION = "2.0.3";
+  var PLUGIN_VERSION = "2.0.5";
   var STORAGE_CONFIG = "quickfx_v2_config";
   var STORAGE_PRESETS = "quickfx_custom_presets_v1";
   var STORAGE_FAVS = "quickfx_favorites_v1";
@@ -24,7 +24,8 @@
       shift: false
     },
     onlyPremiere: true,
-    autoClose: true
+    autoClose: true,
+    ignoreWhileTyping: true
   };
 
   // W3C KeyboardEvent.code -> Windows AT Set-1 hardware scanCode, extended flag, and fallback VK.
@@ -273,10 +274,9 @@
     var vk = Number(hk.vk) || (info ? info.vk : 0);
     var keyChar = typeof hk.keyChar === "string" && hk.keyChar.length === 1 ? hk.keyChar : "";
 
-    // Legacy v2.0.x configs only stored { label, vk } without scanCode.
-    // Extract single-character label (e.g. "'" or "`") so the Windows watcher can
-    // resolve the exact key on the active keyboard layout (e.g. ABNT2 vs US).
-    if (!keyChar && !scanCode && typeof hk.label === "string") {
+    // Only fall back to extracting keyChar from a legacy label when VK is missing or VK_PROCESSKEY (229).
+    // Never override a valid saved VK (e.g. vk=192 on ABNT2 whose old v2.0.2 label was wrongly saved as "`").
+    if (!keyChar && !scanCode && (!vk || vk === 229) && typeof hk.label === "string") {
       var parts = hk.label.split("+");
       var last = parts[parts.length - 1].trim();
       if (last.length === 1) {
@@ -316,7 +316,8 @@
     var merged = {
       hotkey: normalizeHotkey(cfg && cfg.hotkey),
       onlyPremiere: cfg && typeof cfg.onlyPremiere === "boolean" ? cfg.onlyPremiere : DEFAULT_CONFIG.onlyPremiere,
-      autoClose: cfg && typeof cfg.autoClose === "boolean" ? cfg.autoClose : DEFAULT_CONFIG.autoClose
+      autoClose: cfg && typeof cfg.autoClose === "boolean" ? cfg.autoClose : DEFAULT_CONFIG.autoClose,
+      ignoreWhileTyping: cfg && typeof cfg.ignoreWhileTyping === "boolean" ? cfg.ignoreWhileTyping : DEFAULT_CONFIG.ignoreWhileTyping
     };
     return merged;
   }
@@ -325,7 +326,8 @@
     var toSave = {
       hotkey: normalizeHotkey(cfg && cfg.hotkey),
       onlyPremiere: cfg && typeof cfg.onlyPremiere === "boolean" ? cfg.onlyPremiere : DEFAULT_CONFIG.onlyPremiere,
-      autoClose: cfg && typeof cfg.autoClose === "boolean" ? cfg.autoClose : DEFAULT_CONFIG.autoClose
+      autoClose: cfg && typeof cfg.autoClose === "boolean" ? cfg.autoClose : DEFAULT_CONFIG.autoClose,
+      ignoreWhileTyping: cfg && typeof cfg.ignoreWhileTyping === "boolean" ? cfg.ignoreWhileTyping : DEFAULT_CONFIG.ignoreWhileTyping
     };
     try {
       localStorage.setItem(STORAGE_CONFIG, JSON.stringify(toSave));

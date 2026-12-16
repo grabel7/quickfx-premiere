@@ -77,6 +77,7 @@
   };
 
   var feedbackTimer = null;
+  var isClosing = false;
 
   function notifyBg(eventType) {
     if (!isInCEP) return;
@@ -85,9 +86,13 @@
   }
 
   function closeConsole() {
-    notifyBg("com.quickfx.console.closed");
+    if (isClosing) return;
     if (isInCEP) {
-      csInterface.closeExtension();
+      isClosing = true;
+      notifyBg("com.quickfx.console.closed");
+      setTimeout(function () {
+        csInterface.closeExtension();
+      }, 35);
     } else {
       state.query = "";
       state.browseAll = false;
